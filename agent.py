@@ -125,7 +125,16 @@ class Agent:
     def execute_command(self, command, cwd="."):
         print("  ⚙️ Herramienta llamada: execute_command")
         try:
-            result = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                command,
+                shell=True,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",      # ← fuerza UTF-8 en lugar de CP1252
+                errors="replace"       # ← reemplaza caracteres inválidos con ? en vez de crashear
+            )
             return {
                 "stdout": result.stdout,
                 "stderr": result.stderr,

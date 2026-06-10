@@ -1,4 +1,4 @@
-from openai import OpenAI, RateLimitError
+from openai import OpenAI, RateLimitError, BadRequestError
 import time
 from dotenv import load_dotenv
 from agent import Agent
@@ -40,6 +40,14 @@ while True:
             print("Esperando 60 segundos antes de reintentar...")
             time.sleep(60)
             continue  # reintenta
+        
+        except BadRequestError as e:
+            print(f"⚠️  Bad request: {e}")
+            break
+        
+        except Exception as e:
+            print(f"⚠️  Error inesperado: {e}")
+            break
 
         called_tool = agent.process_response(response)
 
