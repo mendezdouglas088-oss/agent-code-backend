@@ -33,7 +33,8 @@ while True:
             response = client.chat.completions.create(
                 model="nvidia/nemotron-3-ultra-550b-a55b:free",
                 messages=agent.messages,
-                tools=agent.tools
+                tools=agent.tools,
+                stream=True,
             )
         except RateLimitError as e:
             print(f"⚠️  Rate limit alcanzado: {e}")
@@ -48,10 +49,10 @@ while True:
         except Exception as e:
             print(f"⚠️  Error inesperado: {e}")
             break
-
-        called_tool = agent.process_response(response)
+        
+        # Procesar respuesta con streaming
+        called_tool = agent.process_stream_response(response)
 
         if not called_tool:
-            break
-        
+            break  # ✅ Salir cuando no hay más tool calls
     

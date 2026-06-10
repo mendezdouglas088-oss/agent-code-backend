@@ -145,8 +145,125 @@ class Agent:
         except Exception as e:
             return {"error": str(e)}
 
+    def process_stream_response(self, stream):
+        """Procesar respuesta con streaming en tiempo real.
+        
+        Consume COMPLETAMENTE el stream iterando todos los chunks,
+        muestra el contenido en tiempo real, y retorna si hay tool calls.
+        
+        Args:
+            stream: Iterator de chunks del streaming
+        
+        Returns:
+            True si se ejecutó una herramienta (hay más iteraciones)
+            False si es respuesta final (termina la conversación)
+        """
+        # Acumular el contenido y tool calls del stream
+        full_content = ""
+        tool_calls_data = []
+        stream_finished = False
+        
+        print("Asistente: ", end="", flush=True)
+        
+        try:
+            # Consumir COMPLETAMENTE el stream
+            for chunk in stream:
+                # Verificar si el stream terminó
+                if chunk.choices[0].finish_reason == "stop":
+                    stream_finished = True
+                
+                # Verificar si hay delta.content (texto)
+                delta_content = chunk.choices[0].delta.content
+                if delta_content:
+                    full_content += delta_content
+                    print(delta_content, end="", flush=True)  # Mostrar en tiempo real
+                
+                # Verificar si hay tool calls
+                if chunk.choices[0].delta.tool_calls:
+                    for tool_call_chunk in chunk.choices[0].delta.tool_calls:
+                        index = tool_call_chunk.index
+                        
+                        # Inicializar o recuperar tool call
+                        while len(tool_calls_data) <= index:
+                            tool_calls_data.append({
+                                "id": "",
+                                "type": "function",
+                                "function": {
+                                    "name": "",
+                                    "arguments": ""
+                                }
+                            })
+                        
+                        current = tool_calls_data[index]
+                        
+                        # Acumular datos del tool call
+                        if hasattr(tool_call_chunk, 'id') and tool_call_chunk.id:
+                            current["id"] = tool_call_chunk.id
+                        if hasattr(tool_call_chunk.function, 'name') and tool_call_chunk.function.name:
+                            current["function"]["name"] = tool_call_chunk.function.name
+                        if hasattr(tool_call_chunk.function, 'arguments') and tool_call_chunk.function.arguments:
+                            current["function"]["arguments"] += tool_call_chunk.function.arguments
+        
+        except StopIteration:
+            stream_finished = True
+        
+        print()  # Nueva línea después del streaming
+        
+        if not stream_finished:
+            print("⚠️  Advertencia: Stream no terminó correctamente")
+        
+        # Crear objeto message para agregar al historial
+        message = {
+            "role": "assistant",
+            "content": full_content if full_content else None
+        }
+        
+        # Si hay tool calls, agregarlos al mensaje
+        if tool_calls_data:
+            message["tool_calls"] = tool_calls_data
+        
+        # Agregar mensaje del asistente al historial
+        self.messages.append(message)
+        
+        # ¿Hay tool calls?
+        if not tool_calls_data:
+            return False  # ✅ Respuesta final, no hay herramientas
+        
+        # Procesar tool calls
+        for tool_call_data in tool_calls_data:
+            fn_name = tool_call_data["function"]["name"]
+            
+            try:
+                args = json.loads(tool_call_data["function"]["arguments"])
+            except json.JSONDecodeError:
+                print(f"  ⚠️  Error parseando argumentos de {fn_name}")
+                args = {}
+            
+            print(f"  🔧 Herramienta llamada: {fn_name}")
+            print(f"  📋 Argumentos: {args}")
+            
+            if fn_name == "list_files_in_dir":
+                result = self.list_files_in_dir(**args)
+            elif fn_name == "read_file":
+                result = self.read_file(**args)
+            elif fn_name == "edit_file":
+                result = self.edit_file(**args)
+            elif fn_name == "execute_command":
+                result = self.execute_command(**args)
+            else:
+                result = {"error": f"Herramienta desconocida: {fn_name}"}
+            
+            # Agregar resultado de herramienta al historial
+            self.messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call_data["id"],
+                "content": json.dumps(result)
+            })
+        
+        return True  # ✅ Hubo tool calls, necesita otra iteración
+
     def process_response(self, response):
-        # ✅ Formato Chat Completions
+        # ✅ Formato Chat Completions (para respuestas no-streaming)
         message = response.choices[0].message
 
         # Agregar mensaje del asistente al historial
