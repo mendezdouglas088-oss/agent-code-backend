@@ -1,5 +1,6 @@
 import os
 import json
+import subprocess
 
 class Agent:
     def __init__(self):
@@ -59,6 +60,27 @@ class Agent:
                         "required": ["path", "new_text"]
                     }
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "execute_command",
+                    "description": "Ejecuta un comando en la terminal y devuelve la salida",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "command": {
+                                "type": "string",
+                                "description": "El comando a ejecutar en la terminal"
+                            },
+                            "cwd": {
+                                "type": "string",
+                                "description": "Directorio de trabajo (opcional). Por defecto es el directorio actual"
+                            }
+                        },
+                        "required": ["command"]
+                    }
+                }
             }
         ]
 
@@ -100,6 +122,20 @@ class Agent:
         except Exception as e:
             return f"Error al crear o editar el archivo {path}"
 
+    def execute_command(self, command, cwd="."):
+        print("  ⚙️ Herramienta llamada: execute_command")
+        try:
+            result = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=30)
+            return {
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "returncode": result.returncode
+            }
+        except subprocess.TimeoutExpired:
+            return {"error": "Comando excedió el tiempo límite (30s)"}
+        except Exception as e:
+            return {"error": str(e)}
+
     def process_response(self, response):
         # ✅ Formato Chat Completions
         message = response.choices[0].message
@@ -125,6 +161,8 @@ class Agent:
                 result = self.read_file(**args)
             elif fn_name == "edit_file":
                 result = self.edit_file(**args)
+            elif fn_name == "execute_command":
+                result = self.execute_command(**args)
             else:
                 result = f"Herramienta desconocida: {fn_name}"
 
