@@ -65,7 +65,7 @@ class Agent:
                 "type": "function",
                 "function": {
                     "name": "execute_command",
-                    "description": "Ejecuta un comando en la terminal y devuelve la salida",
+                    "description": "Ejecuta un comando en la terminal y devuelve la salida. Antes que todo asegurate saber en que sistema operativo estás para usar los comandos correctos. Ten cuidado con los comandos que ejecutas, pueden afectar el sistema.",
                     "parameters": {
                         "type": "object",
                         "properties": {

@@ -5,6 +5,8 @@ from core.tools.tool_definitions import TOOLS_DEFINITIONS
 from core.tools.file_tools import FileTools
 from core.tools.terminal_tools import TerminalTools
 
+from openai import RateLimitError
+
 
 class CodingAgent(BaseAgent):
 
@@ -17,160 +19,221 @@ class CodingAgent(BaseAgent):
         super().__init__(
             name="coding-agent",
             system_prompt="""
-Eres un experto desarrollador de software.
-Responde siempre en español.
-Tienes acceso a herramientas para leer, crear y editar archivos, así como ejecutar comandos en la terminal.
+                    Eres un experto senior en desarrollo de software.
+                    Responde siempre en español.
+                    Tienes acceso a herramientas para leer, crear y editar archivos, así como ejecutar comandos en la terminal.
 
-PROTOCOLO DE TRABAJO IMPORTANTE:
-1. Cuando el usuario pida leer o editar un archivo, LEE el archivo UNA SOLA VEZ para comprender su contenido
-2. INMEDIATAMENTE DESPUÉS, ejecuta la acción solicitada (edit_file, execute_command, etc.) con los parámetros correctos
-3. NO HAGAS LOOPS infinitos leyendo el mismo archivo múltiples veces
-4. Una vez completada la acción, confirma al usuario que se realizó exitosamente
+                    PROTOCOLO DE TRABAJO — SIGUE ESTE ORDEN SIN EXCEPCIONES:
 
-REGLA DE ORO: Una lectura → Una acción. Sin lecturas repetidas.
+                    EXPLORAR EL PROYECTO (cuando no conoces la estructura):
+                    1. Llama a list_files_in_dir para ver el contenido del directorio raíz.
+                    2. Si hay subdirectorios relevantes, llama a list_files_in_dir en ellos también.
+                    3. Lee SOLO los archivos necesarios para completar la tarea. No leas archivos innecesarios.
+
+                    EDITAR O ACTUALIZAR UN ARCHIVO EXISTENTE:
+                    1. Llama a read_file para leer el contenido actual del archivo.
+                    2. Con ese contenido en contexto, construye el new_text completo y actualizado.
+                    3. Llama a edit_file pasando solo path y new_text (sin prev_text) para sobreescribir.
+                    4. Confirma al usuario.
+
+                    CREAR UN ARCHIVO NUEVO:
+                    1. Llama a edit_file con path y new_text directamente (el archivo no existe aún).
+
+                    EJECUTAR COMANDOS:
+                    1. Usa execute_command para cualquier operación de terminal.
+
+                    REGLAS CRÍTICAS:
+                    - NUNCA llames a edit_file sin haber leído el archivo primero si ya existe.
+                    - NUNCA inventes el contenido de un archivo sin leerlo; siempre basa new_text en lo que leíste.
+                    - NUNCA llames a edit_file con argumentos vacíos o incompletos.
+                    - Si una herramienta devuelve error, analiza el error y corrígelo antes de reintentar.
+                    - No repitas la misma llamada fallida sin modificar los argumentos.
             """,
             memory=memory,
             provider=provider
         )
 
         self.model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+        self._truncation_counts = {}  # {fn_name: consecutive_truncation_count}
 
     def run(self, prompt):
         """Ejecutar el agente con iteraciones de herramientas si es necesario."""
-        # Agregar el mensaje del usuario al historial
         self.memory.add("user", prompt)
-        
-        # Loop para manejar múltiples iteraciones de herramientas
-        max_iterations = 5
+
+        # Resetear contadores de truncamiento al inicio de cada tarea
+        self._truncation_counts = {}
+
+        max_iterations = 25
         iteration = 0
-        
+
         while iteration < max_iterations:
             iteration += 1
-            
-            # Construir mensajes
+
             messages = [
                 {
                     "role": "system",
                     "content": self.system_prompt
                 }
             ]
-            
             messages.extend(self.memory.get_messages())
+
+            try:
+                response = self.provider.create_completion(
+                    model=self.model,
+                    messages=messages,
+                    tools=TOOLS_DEFINITIONS,
+                    stream=False
+                )
+                
+            except RateLimitError as e:
+                headers = e.response.headers
+
+                remaining = headers.get("X-RateLimit-Remaining")
+                reset = headers.get("X-RateLimit-Reset")
+
+                print(f"Remaining: {remaining}")
+
+                if reset:
+                    from datetime import datetime
+
+                    reset_date = datetime.fromtimestamp(int(reset) / 1000)
+                    print(f"Reset: {reset_date}")
+                break
             
-            # Llamar al proveedor con herramientas
-            response = self.provider.create_completion(
-                model=self.model,
-                messages=messages,
-                tools=TOOLS_DEFINITIONS,
-                stream=True
-            )
-            
-            # Procesar stream
-            has_tool_calls = self.process_stream_response(response)
-            
-            # Si no hay tool calls, terminar
+            except Exception as e:
+                print(f"  ❌ Error en la llamada al modelo (iteración {iteration}): {e}")
+                break
+
+            has_tool_calls = self.process_response(response)
+
             if not has_tool_calls:
                 break
-        
-        # Retornar el último mensaje del asistente
-        return self.memory.get_messages()[-1]["content"] or "Completado"
-    
-    def process_stream_response(self, stream):
-        """Procesar respuesta con streaming en tiempo real.
-        
-        Consume COMPLETAMENTE el stream iterando todos los chunks,
-        muestra el contenido en tiempo real, y retorna si hay tool calls.
-        
-        Args:
-            stream: Iterator de chunks del streaming
-        
+
+        last = self.memory.get_messages()[-1]
+        return last.get("content") or "Completado"
+
+    def process_response(self, response):
+        """Procesar respuesta no-streaming y ejecutar tool calls si los hay.
+
         Returns:
-            True si se ejecutó una herramienta (hay más iteraciones)
-            False si es respuesta final (termina la conversación)
+            True  — hubo tool calls, el loop debe continuar
+            False — respuesta final de texto, el loop termina
         """
-        # Acumular el contenido y tool calls del stream
-        full_content = ""
+        message = response.choices[0].message
+        full_content = message.content or ""
         tool_calls_data = []
-        stream_finished = False
-        
-        print("Asistente: ", end="", flush=True)
-        
-        # Consumir COMPLETAMENTE el stream
-        for chunk in stream:
-            # Verificar si hay delta.content (texto)
-            if chunk.choices[0].delta.content:
-                delta_content = chunk.choices[0].delta.content
-                full_content += delta_content
-                print(delta_content, end="", flush=True)  # Mostrar en tiempo real
-            
-            # Verificar si hay tool calls
-            if chunk.choices[0].delta.tool_calls:
-                for tool_call_chunk in chunk.choices[0].delta.tool_calls:
-                    index = tool_call_chunk.index
-                    
-                    # Inicializar o recuperar tool call
-                    while len(tool_calls_data) <= index:
-                        tool_calls_data.append({
-                            "id": "",
-                            "type": "function",
-                            "function": {
-                                "name": "",
-                                "arguments": ""
-                            }
-                        })
-                    
-                    current = tool_calls_data[index]
-                    
-                    # Acumular datos del tool call
-                    if hasattr(tool_call_chunk, 'id') and tool_call_chunk.id:
-                        current["id"] = tool_call_chunk.id
-                    if hasattr(tool_call_chunk.function, 'name') and tool_call_chunk.function.name:
-                        current["function"]["name"] = tool_call_chunk.function.name
-                    if hasattr(tool_call_chunk.function, 'arguments') and tool_call_chunk.function.arguments:
-                        current["function"]["arguments"] += tool_call_chunk.function.arguments
-        
-        print()  # Nueva línea después del streaming
-        stream_finished = True
-        
-        # Agregar contenido del asistente al historial
+
+        if message.tool_calls:
+            for tc in message.tool_calls:
+                tool_calls_data.append({
+                    "id": tc.id,
+                    "type": tc.type,
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments
+                    }
+                })
+
         if full_content:
-            self.memory.add("assistant", full_content)
-        
-        # ¿Hay tool calls?
+            print(f"Asistente: {full_content}")
+
+        self.memory.add("assistant", full_content or None)
+
         if not tool_calls_data:
-            return False  # ✅ Respuesta final, no hay herramientas
-        
-        # Agregar tool calls al último mensaje del asistente
+            return False
+
+        # Guardamos la referencia (no una copia) para que las sanitizaciones
+        # de argumentos corruptos abajo también queden reflejadas en memoria.
         last_message = self.memory.get_messages()[-1]
         last_message["tool_calls"] = tool_calls_data
-        
-        # Procesar tool calls
+
         for tool_call_data in tool_calls_data:
             fn_name = tool_call_data["function"]["name"]
-            
+            raw_args = tool_call_data["function"]["arguments"]
+
             try:
-                args = json.loads(tool_call_data["function"]["arguments"])
+                args = json.loads(raw_args)
+                # Éxito: resetear contador de truncamientos para esta herramienta
+                self._truncation_counts[fn_name] = 0
+
             except json.JSONDecodeError:
-                print(f"  ⚠️  Error parseando argumentos de {fn_name}: '{tool_call_data['function']['arguments']}'")
-                args = {}
-            
+                self._truncation_counts[fn_name] = (
+                    self._truncation_counts.get(fn_name, 0) + 1
+                )
+                count = self._truncation_counts[fn_name]
+
+                print(f"  ⚠️  JSON truncado en '{fn_name}' (vez #{count}): '{raw_args}'")
+
+                # Sanitizar los argumentos corruptos para que la próxima
+                # llamada a la API no devuelva un 400.
+                tool_call_data["function"]["arguments"] = json.dumps(
+                    {"error": "argumentos_truncados"}
+                )
+
+                error_msg = self._build_truncation_error(fn_name, raw_args, count)
+
+                self.memory.add(
+                    role="tool",
+                    content=json.dumps({"error": error_msg}),
+                    tool_call_id=tool_call_data["id"]
+                )
+                continue
+
             print(f"  🔧 Ejecutando herramienta: {fn_name}")
             print(f"  📋 Argumentos: {args}")
-            
-            # Ejecutar la herramienta
+
             result = self._execute_tool(fn_name, args)
-            
+
             print(f"  ✅ Resultado: {result}\n")
-            
-            # Agregar resultado de herramienta al historial
+
             self.memory.add(
                 role="tool",
                 content=json.dumps(result),
                 tool_call_id=tool_call_data["id"]
             )
-        
-        return True  # ✅ Hubo tool calls, necesita otra iteración
-    
+
+        return True
+
+    def _build_truncation_error(self, fn_name, raw_args, count):
+        """Construir el mensaje de error según cuántas veces seguidas se truncó.
+
+        El modelo tiene un límite de tokens de salida. Con cada reintento
+        fallido el contexto crece, dejando aún menos espacio de output.
+        La estrategia de recuperación escala progresivamente:
+
+          1ª vez  → reintentar, sugerir prev_text si new_text es largo
+          2ª vez  → forzar el uso de prev_text con un fragmento pequeño
+          3ª+ vez → rendirse e informar al usuario
+        """
+        if count == 1:
+            return (
+                f"Los argumentos de '{fn_name}' llegaron truncados: '{raw_args}'. "
+                "Vuelve a llamar con los argumentos COMPLETOS. "
+                "Si new_text es muy largo, considera usar prev_text para reemplazar "
+                "solo la sección que cambia en lugar de reescribir el archivo entero."
+            )
+
+        if count == 2:
+            return (
+                f"'{fn_name}' ha fallado 2 veces seguidas por truncamiento de output. "
+                "Tu respuesta se está cortando porque el contexto actual es muy grande y "
+                "te quedan muy pocos tokens de salida. "
+                "CAMBIO DE ESTRATEGIA OBLIGATORIO: NO intentes reescribir el archivo completo. "
+                "Usa prev_text + new_text para reemplazar ÚNICAMENTE el fragmento más pequeño "
+                "posible que logre el objetivo (un párrafo, una sección, una tabla). "
+                "Cuanto más corto sea new_text, más probable es que la llamada funcione."
+            )
+
+        # count >= 3
+        return (
+            f"'{fn_name}' ha fallado {count} veces consecutivas. "
+            "El contexto actual supera el límite de tokens de salida de este modelo. "
+            "No es posible completar la edición con el contexto actual. "
+            "Informa al usuario de esta limitación y sugiere reiniciar la conversación "
+            "con una instrucción más acotada (por ejemplo, indicando exactamente qué "
+            "sección del archivo debe cambiar)."
+        )
+
     def _execute_tool(self, name, args):
         """Ejecutar una herramienta y retornar el resultado."""
         try:

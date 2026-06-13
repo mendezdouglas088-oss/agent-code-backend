@@ -31,7 +31,7 @@ orchestrator = Orchestrator(
     router=Router()
 )
 
-print("Mi primer sistema multiagente")
+print("Asistente: Hola! Soy tu asistente de codificación. ¿En qué puedo ayudarte hoy?")
 
 while True:
 

@@ -6,13 +6,16 @@ TOOLS_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "list_files_in_dir",
-            "description": "Lista todos los archivos y carpetas en un directorio",
+            "description": (
+                "Lista los archivos y carpetas que existen en un directorio dado. "
+                "Úsala para explorar la estructura del proyecto antes de leer archivos."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "directory": {
                         "type": "string",
-                        "description": "Ruta del directorio. Por defecto es el directorio actual (.)"
+                        "description": "Directorio a listar (opcional). Por defecto es el directorio actual (.)"
                     }
                 },
                 "required": []
@@ -23,7 +26,10 @@ TOOLS_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Lee el contenido completo de un archivo",
+            "description": (
+                "Lee el contenido completo de un archivo. "
+                "DEBES llamar a esta herramienta antes de editar cualquier archivo existente."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -40,7 +46,13 @@ TOOLS_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "edit_file",
-            "description": "Crea un nuevo archivo o edita uno existente reemplazando texto",
+            "description": (
+                "Crea un archivo nuevo o sobreescribe uno existente. "
+                "Si el archivo ya existe, DEBES haber llamado read_file primero "
+                "para basar new_text en el contenido actual. "
+                "Pasa solo path y new_text; no uses prev_text salvo que necesites "
+                "reemplazar un fragmento específico dentro del archivo."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -50,11 +62,18 @@ TOOLS_DEFINITIONS = [
                     },
                     "new_text": {
                         "type": "string",
-                        "description": "Nuevo contenido o texto a reemplazar"
+                        "description": (
+                            "Contenido completo y final del archivo. "
+                            "Debe estar basado en el contenido leído previamente con read_file."
+                        )
                     },
                     "prev_text": {
                         "type": "string",
-                        "description": "Texto anterior a reemplazar (si está vacío, se crea nuevo archivo o sobrescribe)"
+                        "description": (
+                            "Opcional. Fragmento exacto a reemplazar dentro del archivo. "
+                            "Úsalo solo si quieres editar una sección específica en lugar de "
+                            "sobreescribir el archivo completo."
+                        )
                     }
                 },
                 "required": ["path", "new_text"]
