@@ -1,9 +1,13 @@
+from core.orchestrator.registry import AgentRegistry
+from core.orchestrator.router import Router
+
+
 class Orchestrator:
 
     def __init__(
         self,
-        registry,
-        router
+        registry: AgentRegistry,
+        router: Router
     ):
 
         self.registry = registry

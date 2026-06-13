@@ -1,6 +1,8 @@
 import json
 
 from core.agents.base_agent import BaseAgent
+from core.memory.conversation_memory import ConversationMemory
+from core.providers.openrouter_provider import OpenRouterProvider
 from core.tools.tool_definitions import TOOLS_DEFINITIONS
 from core.tools.file_tools import FileTools
 from core.tools.terminal_tools import TerminalTools
@@ -12,8 +14,8 @@ class CodingAgent(BaseAgent):
 
     def __init__(
         self,
-        memory,
-        provider
+        memory: ConversationMemory,
+        provider: OpenRouterProvider
     ):
 
         super().__init__(
@@ -135,7 +137,7 @@ class CodingAgent(BaseAgent):
                 })
 
         if full_content:
-            print(f"Asistente: {full_content}")
+            print(f"Asistente [Agent( {self.__class__.__name__} )]: {full_content}")
 
         self.memory.add("assistant", full_content or None)
 

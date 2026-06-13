@@ -11,22 +11,22 @@ from core.orchestrator.orchestrator import Orchestrator
 
 load_dotenv()
 
-memory = ConversationMemory()
+memory = ConversationMemory() # memoria para almacenar el historial de la conversación
 
-provider = OpenRouterProvider()
+provider = OpenRouterProvider() # conexion a la API de OpenRouter
 
-coding_agent = CodingAgent(
+coding_agent = CodingAgent( # agente de codificación que utiliza la memoria y el proveedor para generar respuestas
     memory=memory,
     provider=provider
 )
 
-registry = AgentRegistry()
+registry = AgentRegistry() # registro de agentes disponibles, en este caso solo el agente de codificación, pero se pueden agregar más agentes para diferentes tareas
 
-registry.register(
+registry.register( # registramos el agente de codificación en el registro de agentes
     coding_agent
 )
 
-orchestrator = Orchestrator(
+orchestrator = Orchestrator( # orquestador que se encargará de recibir los prompts del usuario, determinar qué agente es el más adecuado para responder y ejecutar
     registry=registry,
     router=Router()
 )
